@@ -486,6 +486,7 @@ details.detail > summary + .item { margin-top: 8px; }
   .toolbar { flex-direction: row; align-items: center; }
   .toolbar .search { flex: 1; max-width: 460px; }
   .toolbar .seg { flex: none; }
+  .toolbar .seg button { padding: 8px 16px; }
   .car-list { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
 
   .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; align-items: start; }
