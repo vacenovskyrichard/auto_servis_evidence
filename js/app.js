@@ -9,6 +9,7 @@ import {
   DEFAULT_SETTINGS, inspectionIssues, sectionState,
 } from './model.js';
 import { initApi } from './api.js';
+import { startI18n, LANG, LANGS, setLang } from './i18n.js';
 
 let api;
 let user = null;
@@ -114,6 +115,7 @@ async function checkUpdate() {
 }
 
 async function start() {
+  startI18n();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   checkUpdate();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
@@ -345,6 +347,12 @@ async function pickOnMap({ title = 'Kde auto stojí', lat, lng } = {}) {
 
 const escHtml = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/** Přepínač jazyka (názvy jazyků se nepřekládají). */
+function langSwitch() {
+  return h('div', { class: 'segmented lang-switch', 'data-i18n': 'off' }, LANGS.map(([code, label]) =>
+    h('button', { type: 'button', class: code === LANG ? 'on' : '', onclick: () => { if (code !== LANG) setLang(code); } }, label)));
+}
+
 // =====================================================================
 // Přihlášení
 // =====================================================================
@@ -371,7 +379,8 @@ function loginView() {
   h('h2', {}, 'Evidence aut v servisu'),
   field('E-mail', inp('email', '', { type: 'email', autocomplete: 'username', required: true })),
   field('Heslo', inp('password', '', { type: 'password', autocomplete: 'current-password', required: true })),
-  h('button', { class: 'btn primary block' }, 'Přihlásit'));
+  h('button', { class: 'btn primary block' }, 'Přihlásit'),
+  langSwitch());
   screen({ title: 'Přihlášení' }, form);
 }
 
@@ -1114,7 +1123,7 @@ async function protocolView({ m, isCurrent }) {
   const prow = (k, val) => h('tr', {}, h('th', {}, k), h('td', {}, val || ''));
   const condRows = CHECKLIST.map(sec => [sec, sectionState(insp, sec), insp._notes?.[sec.key]]).filter(([, st, n]) => st || n);
 
-  const protocol = h('article', { class: 'protocol' },
+  const protocol = h('article', { class: 'protocol', 'data-i18n': 'off' },
     h('header', { class: 'p-head' },
       h('div', {}, h('div', { class: 'p-service' }, s.service_name),
         h('div', { class: 'small' }, [s.address, s.ico ? 'IČO ' + s.ico : '', s.phone, s.email].filter(Boolean).join(' · '))),
@@ -1390,6 +1399,7 @@ async function settingsView({ isCurrent }) {
             },
           }, 'Uložit')))),
       h('div', { class: 'col' },
+        section('Jazyk · Мова', langSwitch()),
         h('a', { class: 'card link-card', href: '#/vozidla-vse' }, icon('car', 20), h('span', {}, 'Všechna auta v evidenci'), icon('right', 18)),
         used != null ? section('Úložiště fotek',
           h('div', { class: 'progress' }, h('div', { style: { width: Math.max(1, Math.min(100, used / limit * 100)) + '%' } })),
