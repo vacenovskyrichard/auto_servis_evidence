@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Servis</title>
+  <meta name="theme-color" content="#1e293b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Servis">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body class="noauth">
+  <div id="demo-banner" hidden>DEMO režim – data se ukládají jen do tohoto prohlížeče</div>
+  <header class="topbar">
+    <button id="back" class="icon-btn" hidden aria-label="Zpět">‹</button>
+    <h1 id="title">Servis</h1>
+    <span id="savestate" aria-live="polite"></span>
+    <div id="actions"></div>
+  </header>
+  <main id="view"></main>
+  <nav class="tabbar">
+    <a href="#/" data-tab="jobs"><span>🔧</span>Zakázky</a>
+    <a href="#/novy" data-tab="new"><span>➕</span>Příjem</a>
+    <a href="#/vozidla" data-tab="vehicles"><span>🚗</span>Vozidla</a>
+    <a href="#/nastaveni" data-tab="settings"><span>⚙️</span>Nastavení</a>
+  </nav>
+  <div id="toast" role="status"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
