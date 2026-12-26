@@ -2,14 +2,15 @@
 
 export const STATUSES = [
   { k: 'prijato', l: 'Přijato', c: '#2563eb' },
-  { k: 'diagnostika', l: 'Diagnostika', c: '#7c3aed' },
-  { k: 'ceka_schvaleni', l: 'Čeká na schválení', c: '#d97706' },
-  { k: 'ceka_dily', l: 'Čeká na díly', c: '#ea580c' },
-  { k: 'v_oprave', l: 'V opravě', c: '#0891b2' },
-  { k: 'hotovo', l: 'Hotovo – k vyzvednutí', c: '#16a34a' },
-  { k: 'predano', l: 'Předáno', c: '#6b7280' },
+  { k: 'v_oprave', l: 'V opravě', c: '#0d9488' },
+  { k: 'ceka', l: 'Čeká na díly / zákazníka', short: 'Čeká', c: '#d97706' },
+  { k: 'hotovo', l: 'Hotovo – k vyzvednutí', short: 'Hotovo', c: '#16a34a' },
+  { k: 'predano', l: 'Předáno', c: '#64748b' },
 ];
-export const statusInfo = k => STATUSES.find(s => s.k === k) || STATUSES[0];
+// starší názvy stavů z první verze
+const STATUS_ALIAS = { diagnostika: 'v_oprave', ceka_dily: 'ceka', ceka_schvaleni: 'ceka' };
+export const normStatus = k => STATUS_ALIAS[k] || k || 'prijato';
+export const statusInfo = k => STATUSES.find(s => s.k === normStatus(k)) || STATUSES[0];
 
 export const FUELS = [
   ['', '—'], ['benzin', 'Benzín'], ['nafta', 'Nafta'], ['hybrid', 'Hybrid'], ['plugin', 'Plug-in hybrid'],
@@ -169,10 +170,24 @@ export const DEFAULT_SETTINGS = {
   gdpr: 'Osobní údaje zákazníka (jméno, kontaktní údaje, údaje o vozidle) zpracovává servis za účelem provedení zakázky a vedení servisní evidence, a to po dobu nezbytnou podle právních předpisů.',
 };
 
-/** Seznam položek kontroly, které nejsou v pořádku. */
+const RANK = { ok: 1, pozor: 2, zavada: 3 };
+const worse = (a, b) => (RANK[a] || 0) >= (RANK[b] || 0) ? a : b;
+
+/** Celkový stav části vozu: ruční volba části a nejhorší z podrobných položek. */
+export function sectionState(data = {}, sec) {
+  let st = data._sec?.[sec.key] || null;
+  for (const [k] of sec.items) if (data[k]?.s) st = worse(st, data[k].s);
+  return st;
+}
+
+/** Seznam věcí, které nejsou v pořádku (části i podrobné položky). */
 export function inspectionIssues(data = {}) {
   const out = [];
   for (const sec of CHECKLIST) {
+    const manual = data._sec?.[sec.key];
+    if (manual === 'zavada' || manual === 'pozor') {
+      out.push({ section: sec.title, label: sec.title, state: manual, note: data._notes?.[sec.key] });
+    }
     for (const [k, l, unit] of sec.items) {
       const e = data[k];
       if (e && (e.s === 'zavada' || e.s === 'pozor')) {
