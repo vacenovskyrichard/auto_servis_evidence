@@ -72,7 +72,29 @@ function loading() {
   fill(view, h('div', { class: 'loading' }, h('div', { class: 'spinner' }), 'Načítám…'));
 }
 
+// --- aktualizace appky ---
+const WATCH = ['index.html', 'js/app.js', 'js/ui.js', 'js/model.js', 'css/app.css'];
+let baseline = null;
+async function fingerprint() {
+  try {
+    const r = await Promise.all(WATCH.map(u => fetch(u, { method: 'HEAD', cache: 'no-store' })
+      .then(x => x.ok ? (x.headers.get('etag') || x.headers.get('last-modified') || '') : null)));
+    return r.includes(null) ? null : r.join('|');
+  } catch { return null; }
+}
+async function checkUpdate() {
+  const f = await fingerprint();
+  if (!f) return;
+  if (baseline == null) { baseline = f; return; }
+  if (f !== baseline && !document.getElementById('update-banner')) {
+    document.body.append(h('button', { id: 'update-banner', onclick: () => location.reload() }, '🔄 Je k dispozici nová verze appky – klepni pro načtení'));
+  }
+}
+
 async function start() {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  checkUpdate();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
   api = await initApi();
   if (api.mode === 'local') {
     document.getElementById('demo-banner').hidden = false;
@@ -342,8 +364,8 @@ async function newIntakeView({ params, isCurrent }) {
         const vehicle = await api.saveVehicle(selected ? { ...vdata, id: selected.id } : vdata);
         const jdata = readForm(iForm);
         const job = await api.saveJob({ ...jdata, vehicle_id: vehicle.id, status: 'prijato', inspection: {} });
-        toast('Zakázka založena. Teď auto nafoť.');
-        location.hash = `#/zakazka/${job.id}/foto`;
+        toast('Zakázka založena');
+        location.hash = `#/zakazka/${job.id}`;
       } catch (e) {
         toast('Uložení se nepovedlo: ' + e.message, 'error');
         submit.disabled = false;
@@ -362,8 +384,8 @@ async function newIntakeView({ params, isCurrent }) {
 // =====================================================================
 
 const JOB_TABS = [
-  ['prehled', 'Přehled'], ['kontrola', 'Stav vozu'], ['prace', 'Práce a díly'], ['foto', 'Fotky'],
-  ['dokumenty', 'Dokumenty'], ['poloha', 'Poloha'], ['denik', 'Deník'], ['protokol', 'Protokol'],
+  ['prehled', 'Přehled', '📋'], ['kontrola', 'Stav vozu', '🔧'], ['prace', 'Práce a díly', '🧾'], ['foto', 'Fotky', '📷'],
+  ['dokumenty', 'Dokumenty', '📎'], ['poloha', 'Poloha', '📍'], ['denik', 'Deník', '📝'], ['protokol', 'Protokol', '✍️'],
 ];
 
 async function jobView({ m, params, isCurrent }) {
@@ -374,14 +396,13 @@ async function jobView({ m, params, isCurrent }) {
   if (!isCurrent()) return;
   const v = job.vehicle || {};
   const body = h('div', { class: 'tab-body' });
-  const tabs = h('nav', { class: 'tabs' }, JOB_TABS.map(([k, l]) => h('a', { href: `#/zakazka/${id}/${k}`, class: k === tab ? 'active' : '' }, l)));
+  const tabs = h('nav', { class: 'tabs' }, JOB_TABS.map(([k, l, ic]) => h('a', { href: `#/zakazka/${id}/${k}`, class: k === tab ? 'active' : '' }, h('span', { class: 'tab-ic' }, ic), l)));
   screen({ title: v.plate || 'Zakázka', back: '#/', tab: 'jobs' },
     h('div', { class: 'job-head' },
       h('div', { class: 'row between' }, plateBadge(v.plate), statusBadge(job.status)),
       h('div', { class: 'job-title' }, [v.make, v.model].filter(Boolean).join(' ') || 'Neznámé vozidlo'),
       h('div', { class: 'muted small' }, `Zakázka #${job.number ?? ''} · přijato ${fmtDate(job.received_at)}`)),
     tabs, body);
-  tabs.querySelector('.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   const fns = { prehled: tabPrehled, kontrola: tabKontrola, prace: tabPrace, foto: tabFoto, dokumenty: tabDokumenty, poloha: tabPoloha, denik: tabDenik, protokol: tabProtokol };
   await fns[tab](job, body, isCurrent, params.get('cast'));
 }
@@ -431,6 +452,14 @@ function tabPrehled(job, body) {
       field('Stav zakázky', statusSel),
       job.handed_over_at ? h('div', { class: 'muted small' }, 'Předáno ' + fmtDateTime(job.handed_over_at)) : null,
       isOverdue(job) ? h('div', { class: 'late' }, '⚠ Po termínu (' + fmtDate(job.due_date) + ')') : null),
+    h('div', { class: 'card quick' },
+      h('a', { class: 'btn big block', href: `#/zakazka/${job.id}/kontrola` }, '🔧 Zapsat stav vozu (motor, podvozek, převodovka…)'),
+      job.parking_lat != null
+        ? h('a', { class: 'quick-loc', href: `#/zakazka/${job.id}/poloha` },
+            h('span', {}, '📍 ', h('b', {}, job.parking_text || 'Poloha uložena'), h('span', { class: 'muted small' }, ' · ' + fmtDateTime(job.parking_at))),
+            h('span', { class: 'btn small' }, 'Změnit / mapa'))
+        : locateButton(job, () => tabPrehled(job, body)),
+      job.parking_lat == null && job.parking_text ? h('div', { class: 'muted small' }, '📍 ' + job.parking_text) : null),
     issues.length ? h('a', { class: 'card issues-card', href: `#/zakazka/${job.id}/kontrola` },
       h('h3', {}, 'Zjištěné závady'),
       h('ul', { class: 'issues' }, issues.slice(0, 6).map(i => h('li', { class: i.state }, h('b', {}, i.label), i.note ? ' – ' + i.note : ''))),
@@ -749,6 +778,32 @@ async function docsPanel(container, { job, vehicleId, isCurrent }) {
     h('div', { class: 'card' }, h('h3', {}, 'K vozidlu'), vd.length ? vd.map(docRow) : h('div', { class: 'muted' }, 'Žádné dokumenty.')));
 }
 
+/** Tlačítko, které zjistí GPS polohu telefonu a uloží ji jako místo, kde auto stojí. */
+function locateButton(job, after, label = '📍 Auto stojí tady – uložit polohu') {
+  const btn = h('button', {
+    type: 'button', class: 'btn primary big block',
+    onclick: () => {
+      if (!navigator.geolocation) { toast('Tento prohlížeč neumí zjistit polohu.', 'error'); return; }
+      btn.disabled = true;
+      btn.textContent = 'Zjišťuji polohu…';
+      navigator.geolocation.getCurrentPosition(async pos => {
+        try {
+          await saveJob(job, {
+            parking_lat: pos.coords.latitude, parking_lng: pos.coords.longitude,
+            parking_accuracy: Math.round(pos.coords.accuracy), parking_at: new Date().toISOString(),
+          });
+          toast('Poloha uložena');
+        } finally { after?.(); }
+      }, err => {
+        btn.disabled = false;
+        btn.textContent = label;
+        toast(err.code === 1 ? 'Přístup k poloze je zakázaný. Povol ho v Nastavení iPhonu → Soukromí → Polohové služby → Safari (u appky z plochy také).' : 'Polohu se nepodařilo zjistit: ' + err.message, 'error');
+      }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    },
+  }, label);
+  return btn;
+}
+
 // ---------- Poloha ----------
 
 async function tabPoloha(job, body, isCurrent) {
@@ -759,26 +814,7 @@ async function tabPoloha(job, body, isCurrent) {
   const has = job.parking_lat != null && job.parking_lng != null;
   const lat = job.parking_lat, lng = job.parking_lng;
 
-  const locBtn = h('button', {
-    class: 'btn primary big block',
-    onclick: () => {
-      if (!navigator.geolocation) { toast('Tento prohlížeč neumí zjistit polohu.', 'error'); return; }
-      locBtn.disabled = true;
-      locBtn.textContent = 'Zjišťuji polohu…';
-      navigator.geolocation.getCurrentPosition(async pos => {
-        await saveJob(job, {
-          parking_lat: pos.coords.latitude, parking_lng: pos.coords.longitude,
-          parking_accuracy: Math.round(pos.coords.accuracy), parking_at: new Date().toISOString(),
-        });
-        toast('Poloha uložena');
-        rerender();
-      }, err => {
-        locBtn.disabled = false;
-        locBtn.textContent = '📍 Auto stojí tady – uložit polohu';
-        toast(err.code === 1 ? 'Přístup k poloze je zakázaný. Povol ho v Nastavení → Soukromí → Polohové služby → Safari.' : 'Polohu se nepodařilo zjistit: ' + err.message, 'error');
-      }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
-    },
-  }, '📍 Auto stojí tady – uložit polohu');
+  const locBtn = locateButton(job, rerender);
 
   const form = h('div', { class: 'grid' },
     field('Kde stojí (popis)', inp('parking_text', job.parking_text, { placeholder: 'např. dvůr vzadu, řada B, 3. místo' }), { full: true }),
