@@ -1,19 +1,20 @@
-// Přepínání jazyka rozhraní (čeština / ukrajinština).
+// Přepínání jazyka rozhraní (čeština / ruština).
 //
-// Kód aplikace píše texty česky. V ukrajinském režimu se texty na obrazovce
+// Kód aplikace píše texty česky. V ruském režimu se texty na obrazovce
 // (text, placeholder, title, aria-label) i v dialozích confirm/alert/prompt
-// přeloží podle slovníku v i18n-uk.js. Co ve slovníku chybí, zůstane česky
+// přeloží podle slovníku v i18n-ru.js. Co ve slovníku chybí, zůstane česky
 // a zapíše se do window.__i18nMissing, aby šlo slovník doplnit.
 // Prvky s atributem data-i18n="off" (protokol pro zákazníka) se nepřekládají.
 
-import { UK, UK_RULES, UK_PREFIXES } from './i18n-uk.js';
+import { RU as DICT, RU_RULES as RULES, RU_PREFIXES as PREFIXES } from './i18n-ru.js';
 
-export const LANGS = [['cs', 'Čeština'], ['uk', 'Українська']];
+export const LANGS = [['cs', 'Čeština'], ['ru', 'Русский']];
 
 function detect() {
   const saved = localStorage.getItem('lang');
-  if (saved === 'cs' || saved === 'uk') return saved;
-  return (navigator.language || '').toLowerCase().startsWith('uk') ? 'uk' : 'cs';
+  if (saved === 'cs' || saved === 'ru') return saved;
+  if (saved === 'uk') return 'ru'; // dřívější ukrajinština
+  return /^(ru|uk|be)/i.test(navigator.language || '') ? 'ru' : 'cs';
 }
 export const LANG = detect();
 
@@ -26,16 +27,16 @@ const CZ = /[áčďéěíňóřšťúůýžÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ]/;
 const missing = new Set();
 
 function translateCore(core) {
-  if (Object.hasOwn(UK, core)) return UK[core];
-  for (const [re, fn] of UK_RULES) {
+  if (Object.hasOwn(DICT, core)) return DICT[core];
+  for (const [re, fn] of RULES) {
     const m = core.match(re);
     if (m) return fn(m, translateCore);
   }
-  for (const p of UK_PREFIXES) {
+  for (const p of PREFIXES) {
     if (core.startsWith(p) && core.length > p.length) {
       const rest = core.slice(p.length);
       const restT = translateCore(rest.trim());
-      return UK[p.trim()] + (p.endsWith(' ') ? ' ' : '') + (restT ?? rest);
+      return DICT[p.trim()] + (p.endsWith(' ') ? ' ' : '') + (restT ?? rest);
     }
   }
   return null;
@@ -80,7 +81,7 @@ function walk(root) {
   while ((n = w.nextNode())) n.nodeType === 3 ? doText(n) : doEl(n);
 }
 
-/** Zapne překládání celé stránky (jen v ukrajinském režimu). */
+/** Zapne překládání celé stránky (jen v ruském režimu). */
 export function startI18n() {
   document.documentElement.lang = LANG;
   if (LANG === 'cs') return;

@@ -1399,7 +1399,7 @@ async function settingsView({ isCurrent }) {
             },
           }, 'Uložit')))),
       h('div', { class: 'col' },
-        section('Jazyk · Мова', langSwitch()),
+        section('Jazyk · Язык', langSwitch()),
         h('a', { class: 'card link-card', href: '#/vozidla-vse' }, icon('car', 20), h('span', {}, 'Všechna auta v evidenci'), icon('right', 18)),
         used != null ? section('Úložiště fotek',
           h('div', { class: 'progress' }, h('div', { style: { width: Math.max(1, Math.min(100, used / limit * 100)) + '%' } })),
