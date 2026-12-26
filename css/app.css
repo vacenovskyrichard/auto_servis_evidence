@@ -353,3 +353,32 @@ input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; accent-color:
   .protocol { padding: 0; border-radius: 0; font-size: 11px; }
   .p-photos { grid-template-columns: repeat(6, 1fr); }
 }
+
+/* ---------- stav vozu ---------- */
+.cond-list { display: grid; gap: 2px; }
+.cond { display: block; text-decoration: none; padding: 8px 0; border-top: 1px solid var(--line); }
+.cond:first-child { border-top: 0; }
+.cond-st { font-size: 13px; color: var(--muted); }
+.cond-st.ok { color: var(--ok); font-weight: 600; }
+.cond-st.pozor { color: var(--pozor); font-weight: 600; }
+.cond-st.zavada { color: var(--zavada); font-weight: 600; }
+.sec-note-wrap { padding: 4px 14px 10px; }
+.sec-note { min-height: 60px; }
+
+/* ---------- mapa ---------- */
+.carmap { height: calc(100vh - 210px); height: calc(100dvh - 190px - var(--safe-top) - var(--safe-bottom)); min-height: 320px; border-radius: var(--radius); margin-bottom: 12px; z-index: 0; }
+.car-pin { background: none; border: 0; }
+.car-pin-label {
+  --c: #1e293b;
+  position: absolute; transform: translate(-50%, -100%);
+  display: inline-block; white-space: nowrap; font: 700 13px/1 ui-monospace, Menlo, Consolas, monospace;
+  background: #fff; color: #111; border: 2px solid var(--c); border-left-width: 8px; border-radius: 6px;
+  padding: 4px 6px; box-shadow: 0 2px 6px rgba(0,0,0,.35);
+}
+.car-pin-label::after {
+  content: ''; position: absolute; left: 50%; bottom: -8px; transform: translateX(-50%);
+  border: 6px solid transparent; border-top-color: var(--c); border-bottom: 0;
+}
+.car-popup { font-size: 14px; line-height: 1.5; }
+.leaflet-container a { color: #2563eb; }
+.lightbox { background: #000; }

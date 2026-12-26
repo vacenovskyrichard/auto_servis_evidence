@@ -28,6 +28,7 @@ const routes = [
   [/^\/zakazka\/([\w-]+)(?:\/(\w+))?$/, jobView],
   [/^\/vozidla$/, vehiclesView],
   [/^\/vozidlo\/([\w-]+)$/, vehicleView],
+  [/^\/mapa$/, mapView],
   [/^\/nastaveni$/, settingsView],
 ];
 
@@ -361,11 +362,11 @@ async function newIntakeView({ params, isCurrent }) {
 // =====================================================================
 
 const JOB_TABS = [
-  ['prehled', 'Přehled'], ['kontrola', 'Kontrola'], ['prace', 'Práce a díly'], ['foto', 'Fotky'],
+  ['prehled', 'Přehled'], ['kontrola', 'Stav vozu'], ['prace', 'Práce a díly'], ['foto', 'Fotky'],
   ['dokumenty', 'Dokumenty'], ['poloha', 'Poloha'], ['denik', 'Deník'], ['protokol', 'Protokol'],
 ];
 
-async function jobView({ m, isCurrent }) {
+async function jobView({ m, params, isCurrent }) {
   const id = m[1];
   const tab = JOB_TABS.some(t => t[0] === m[2]) ? m[2] : 'prehled';
   loading();
@@ -382,7 +383,7 @@ async function jobView({ m, isCurrent }) {
     tabs, body);
   tabs.querySelector('.active')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   const fns = { prehled: tabPrehled, kontrola: tabKontrola, prace: tabPrace, foto: tabFoto, dokumenty: tabDokumenty, poloha: tabPoloha, denik: tabDenik, protokol: tabProtokol };
-  await fns[tab](job, body, isCurrent);
+  await fns[tab](job, body, isCurrent, params.get('cast'));
 }
 
 // ---------- Přehled ----------
@@ -423,6 +424,7 @@ function tabPrehled(job, body) {
   form.addEventListener('change', debounce(() => saveJob(job, readForm(form)), 300));
 
   const issues = inspectionIssues(job.inspection);
+  const insp = job.inspection || {};
 
   fill(body, 
     h('div', { class: 'card' },
@@ -433,6 +435,17 @@ function tabPrehled(job, body) {
       h('h3', {}, 'Zjištěné závady'),
       h('ul', { class: 'issues' }, issues.slice(0, 6).map(i => h('li', { class: i.state }, h('b', {}, i.label), i.note ? ' – ' + i.note : ''))),
       issues.length > 6 ? h('div', { class: 'muted small' }, `a dalších ${issues.length - 6}…`) : null) : null,
+    h('div', { class: 'card' },
+      h('div', { class: 'row between' }, h('h3', {}, 'Stav vozu'), h('a', { class: 'btn small', href: `#/zakazka/${job.id}/kontrola` }, 'Zapsat stav')),
+      h('div', { class: 'cond-list' }, CHECKLIST.map(sec => {
+        const st = sec.items.map(([k]) => insp[k]?.s);
+        const z = st.filter(x => x === 'zavada').length, p = st.filter(x => x === 'pozor').length, d = st.filter(Boolean).length;
+        const note = insp._notes?.[sec.key];
+        const label = z ? plural(z, 'závada', 'závady', 'závad') : p ? `${p}× pozor` : d ? (d === st.length ? 'v pořádku' : `OK ${d}/${st.length}`) : 'nezapsáno';
+        return h('a', { class: 'cond', href: `#/zakazka/${job.id}/kontrola?cast=${sec.key}` },
+          h('div', { class: 'row between' }, h('b', {}, sec.title), h('span', { class: 'cond-st ' + (z ? 'zavada' : p ? 'pozor' : d ? 'ok' : '') }, label)),
+          note ? h('div', { class: 'muted small pre' }, note) : null);
+      }))),
     h('div', { class: 'card' }, h('h3', {}, 'Majitel'), ownerContact(v)),
     h('div', { class: 'card' },
       h('div', { class: 'row between' }, h('h3', {}, 'Vozidlo'), h('a', { class: 'btn small', href: `#/vozidlo/${v.id}` }, 'Karta vozidla')),
@@ -483,6 +496,11 @@ async function tabKontrola(job, body, isCurrent, openKey) {
     };
     const onChange = () => { drawCount(); drawSummary(); persist(); };
     const rows = sec.items.map(([k, l, unit]) => inspectionRow(k, l, unit, data, onChange));
+    const secNote = h('textarea', {
+      class: 'sec-note', rows: 2, placeholder: `Celkový stav – ${sec.title.toLowerCase()} (volný popis)…`,
+      value: data._notes?.[sec.key] || '',
+      oninput: e => { (data._notes ||= {})[sec.key] = e.target.value; persist(); },
+    });
     drawCount();
     const photoCount = files.filter(f => f.kind === 'foto' && f.category === sec.key).length;
     const details = h('details', { class: 'card section', open: openKey === sec.key },
@@ -497,14 +515,16 @@ async function tabKontrola(job, body, isCurrent, openKey) {
           },
         }, '✓ Zbytek OK'),
         photoButton(job, sec.key, `📷 Foto${photoCount ? ` (${photoCount})` : ''}`, () => tabKontrola(job, body, null, sec.key))),
+      h('div', { class: 'sec-note-wrap' }, secNote),
       rows);
     return details;
   });
 
   fill(body, 
     h('div', { class: 'card' }, summary,
-      h('p', { class: 'muted small' }, 'Klepnutím na OK / Pozor / Závada nastavíš stav, opětovným klepnutím ho zrušíš. U závad můžeš připsat poznámku. Ukládá se samo.')),
+      h('p', { class: 'muted small' }, 'Rozklikni část vozu (motor, podvozek, převodovka…). Nahoře můžeš stav popsat vlastními slovy, pod tím jsou jednotlivé položky: OK / Pozor / Závada, opětovným klepnutím stav zrušíš. U závad připiš poznámku. Ukládá se samo.')),
     ...sections);
+  if (openKey) body.querySelector('details[open]')?.scrollIntoView({ block: 'start' });
 }
 
 function inspectionRow(k, label, unit, data, onChange) {
@@ -961,7 +981,7 @@ async function tabProtokol(job, body, isCurrent) {
 
   const s = settings;
   const issues = inspectionIssues(job.inspection);
-  const checked = CHECKLIST.map(sec => [sec, sec.items.filter(([k]) => job.inspection?.[k]?.s || job.inspection?.[k]?.v)]).filter(x => x[1].length);
+  const checked = CHECKLIST.map(sec => [sec, sec.items.filter(([k]) => job.inspection?.[k]?.s || job.inspection?.[k]?.v)]).filter(([sec, its]) => its.length || job.inspection?._notes?.[sec.key]);
   const accLabels = (job.accessories || []).map(k => (ACCESSORIES.find(a => a[0] === k) || [k, k])[1]);
   const sum = items.reduce((t, i) => t + itemTotal(i), 0);
 
@@ -991,6 +1011,7 @@ async function tabProtokol(job, body, isCurrent) {
     checked.length ? h('section', { class: 'p-check' }, h('h4', {}, 'Kontrola vozidla'),
       h('div', { class: 'p-check-grid' }, checked.map(([sec, its]) => h('div', {},
         h('b', {}, sec.title),
+        job.inspection._notes?.[sec.key] ? h('div', { class: 'pre' }, job.inspection._notes[sec.key]) : null,
         h('ul', {}, its.map(([k, l, unit]) => {
           const e = job.inspection[k];
           return h('li', {}, h('span', { class: 'st-' + (e.s || '') }, e.s ? STATE_LABEL[e.s] : '–'), ' ', l,
@@ -1094,6 +1115,84 @@ async function vehicleView({ m, isCurrent }) {
       },
     }, 'Smazat vozidlo')));
   docsPanel(docs, { vehicleId: id, isCurrent });
+}
+
+// =====================================================================
+// Mapa aut
+// =====================================================================
+
+let leafletP;
+function loadLeaflet() {
+  return leafletP ||= new Promise((res, rej) => {
+    const base = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
+    document.head.append(h('link', { rel: 'stylesheet', href: base + 'leaflet.min.css' }));
+    const sc = h('script', { src: base + 'leaflet.min.js' });
+    sc.onload = () => res(window.L);
+    sc.onerror = () => { leafletP = null; rej(new Error('Mapu se nepodařilo načíst – zkontroluj připojení.')); };
+    document.head.append(sc);
+  });
+}
+
+async function mapView({ isCurrent }) {
+  loading();
+  const [jobs, L] = await Promise.all([api.listJobs(), loadLeaflet()]);
+  if (!isCurrent()) return;
+  const active = jobs.filter(j => j.status !== 'predano');
+  const placed = active.filter(j => j.parking_lat != null && j.parking_lng != null);
+  const missing = active.filter(j => j.parking_lat == null || j.parking_lng == null);
+
+  const mapEl = h('div', { class: 'carmap' });
+  const meBtn = h('button', { class: 'btn small' }, '📍 Kde jsem');
+  screen({ title: 'Mapa aut', tab: 'map', actions: [meBtn] },
+    mapEl,
+    placed.length ? null : h('div', { class: 'card muted small' }, 'Zatím žádné auto nemá uloženou polohu. Otevři zakázku → Poloha → „Auto stojí tady“.'),
+    missing.length ? h('div', { class: 'card' },
+      h('h3', {}, 'Bez uložené polohy'),
+      missing.map(j => h('a', { class: 'hist', href: `#/zakazka/${j.id}/poloha` },
+        h('div', { class: 'row between' }, plateBadge(j.vehicle?.plate), statusBadge(j.status)),
+        h('div', { class: 'muted small' }, [j.vehicle?.make, j.vehicle?.model].filter(Boolean).join(' '), j.parking_text ? ' · 📍 ' + j.parking_text : '')))) : null);
+
+  const map = L.map(mapEl, { zoomControl: true, maxZoom: 19 });
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  }).addTo(map);
+
+  const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const markers = placed.map(j => {
+    const v = j.vehicle || {};
+    const st = statusInfo(j.status);
+    const icon = L.divIcon({
+      className: 'car-pin',
+      html: `<span class="car-pin-label" style="--c:${st.c}">${esc(v.plate || '?')}</span>`,
+      iconSize: null, iconAnchor: [0, 0],
+    });
+    const m = L.marker([j.parking_lat, j.parking_lng], { icon }).addTo(map);
+    const popup = h('div', { class: 'car-popup' },
+      h('b', {}, v.plate || ''), ' ', [v.make, v.model].filter(Boolean).join(' '), h('br'),
+      h('span', { style: { color: st.c } }, st.l), h('br'),
+      j.parking_text ? [h('span', {}, '📍 ' + j.parking_text), h('br')] : null,
+      j.keys_location ? [h('span', {}, '🔑 ' + j.keys_location), h('br')] : null,
+      h('span', { class: 'muted small' }, 'uloženo ' + fmtDateTime(j.parking_at)), h('br'),
+      h('a', { href: `#/zakazka/${j.id}` }, 'Otevřít zakázku'), ' · ',
+      h('a', { href: `https://maps.apple.com/?daddr=${j.parking_lat},${j.parking_lng}&dirflg=w`, target: '_blank', rel: 'noopener' }, 'Navigovat'));
+    m.bindPopup(popup);
+    return m;
+  });
+
+  if (markers.length) map.fitBounds(L.featureGroup(markers).getBounds().pad(0.3), { maxZoom: 18 });
+  else map.setView([49.8, 15.5], 7);
+  setTimeout(() => map.invalidateSize(), 100);
+
+  let meMarker;
+  meBtn.onclick = () => {
+    if (!navigator.geolocation) return toast('Tento prohlížeč neumí zjistit polohu.', 'error');
+    navigator.geolocation.getCurrentPosition(pos => {
+      const ll = [pos.coords.latitude, pos.coords.longitude];
+      meMarker?.remove();
+      meMarker = L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1 }).addTo(map);
+      map.setView(ll, Math.max(map.getZoom(), 17));
+    }, err => toast('Polohu se nepodařilo zjistit: ' + err.message, 'error'), { enableHighAccuracy: true, timeout: 15000 });
+  };
 }
 
 // =====================================================================
