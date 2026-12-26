@@ -217,6 +217,7 @@ function locateButton(job, after, label = 'Auto stojí tady – uložit polohu',
           await saveJob(job, {
             parking_lat: pos.coords.latitude, parking_lng: pos.coords.longitude,
             parking_accuracy: Math.round(pos.coords.accuracy), parking_at: new Date().toISOString(),
+            ...(isSpotName(job.parking_text) ? { parking_text: null } : {}),
           });
           toast('Poloha uložena');
         } finally { after?.(); }
@@ -229,6 +230,120 @@ function locateButton(job, after, label = 'Auto stojí tady – uložit polohu',
   }, icon('locate', 18), text);
   return btn;
 }
+
+// ---------- parkovací místa servisu ----------
+
+/** Seznam parkovacích míst z nastavení: [{name, lat?, lng?}]. */
+function getSpots() {
+  return (Array.isArray(settings.spots) ? settings.spots : []).filter(s => s && s.name);
+}
+const isSpotName = t => !!t && getSpots().some(s => s.name === t);
+
+/** Kdo stojí na kterém místě: {název místa: SPZ}, bez zadané zakázky. */
+function occupiedSpots(jobs, exceptId) {
+  const names = new Set(getSpots().map(s => s.name));
+  const occ = {};
+  for (const j of jobs) {
+    if (j.id === exceptId || normStatus(j.status) === 'predano' || !names.has(j.parking_text)) continue;
+    occ[j.parking_text] = j.vehicle?.plate || 'auto';
+  }
+  return occ;
+}
+
+/** Tlačítka parkovacích míst; obsazená jsou šedá se SPZ. */
+function spotChips({ current, occupied = {}, onPick }) {
+  return h('div', { class: 'spots' }, getSpots().map(s => {
+    const occ = occupied[s.name];
+    return h('button', {
+      type: 'button', class: 'spot' + (s.name === current ? ' on' : '') + (occ ? ' taken' : ''),
+      onclick: () => {
+        if (occ && !confirm(`Na místě ${s.name} už stojí ${occ}. Přesto sem auto zapsat?`)) return;
+        onPick(s);
+      },
+    }, h('span', {}, s.name), occ ? h('small', {}, occ) : null);
+  }));
+}
+
+/** Rozloží zápis jako „A1-6, Hala“ na jednotlivá místa. */
+function parseSpotNames(text) {
+  const out = [];
+  for (const part of text.split(/[,;\n]/).map(s => s.trim()).filter(Boolean)) {
+    const m = part.match(/^(.*?)(\d+)\s*[-–]\s*\D*?(\d+)$/);
+    if (m && +m[3] > +m[2] && +m[3] - +m[2] < 60) for (let i = +m[2]; i <= +m[3]; i++) out.push(m[1] + i);
+    else out.push(part);
+  }
+  return out;
+}
+
+const OSM_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+const SAT_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const SAT_ATTR = 'Snímky &copy; Esri';
+
+/** Podklad mapy (běžná / satelitní) s přepínacím tlačítkem; volba se pamatuje. */
+function baseLayers(L, map, defaultSat) {
+  const osm = L.tileLayer(OSM_URL, { maxZoom: 20, maxNativeZoom: 19, attribution: OSM_ATTR });
+  const sat = L.tileLayer(SAT_URL, { maxZoom: 20, maxNativeZoom: 19, attribution: SAT_ATTR });
+  let on = (localStorage.getItem('map-layer') || (defaultSat ? 'sat' : 'osm')) === 'sat';
+  const btn = h('button', { type: 'button', class: 'btn small map-layer-btn' });
+  const apply = () => {
+    (on ? osm : sat).remove(); (on ? sat : osm).addTo(map);
+    btn.textContent = on ? 'Mapa' : 'Satelit';
+  };
+  btn.onclick = () => { on = !on; localStorage.setItem('map-layer', on ? 'sat' : 'osm'); apply(); };
+  apply();
+  return btn;
+}
+
+/** Celoobrazovkový výběr bodu na mapě: posouvá se mapa pod špendlíkem. Vrací {lat,lng} nebo null. */
+async function pickOnMap({ title = 'Kde auto stojí', lat, lng } = {}) {
+  let L;
+  try { L = await loadLeaflet(); } catch (e) { toast(e.message, 'error'); return null; }
+  return new Promise(resolve => {
+    const mapEl = h('div', { class: 'picker-map' });
+    const meBtn = h('button', { type: 'button', class: 'btn small' }, icon('locate', 16), 'Kde jsem');
+    const ov = h('div', { class: 'overlay picker' },
+      h('div', { class: 'picker-top' },
+        h('button', { type: 'button', class: 'btn ghost', onclick: () => close(null) }, 'Zrušit'),
+        h('b', {}, title),
+        h('button', {
+          type: 'button', class: 'btn primary', onclick: () => {
+            const c = map.getCenter();
+            localStorage.setItem('map-last', JSON.stringify([c.lat, c.lng]));
+            close({ lat: c.lat, lng: c.lng });
+          },
+        }, 'Uložit')),
+      h('div', { class: 'picker-body' }, mapEl,
+        h('div', { class: 'picker-cross' }, icon('pin', 44)),
+        h('div', { class: 'picker-tools' })),
+      h('div', { class: 'picker-hint' }, 'Posuň mapu tak, aby špendlík ukazoval přesně na auto.'));
+    const onKey = e => { if (e.key === 'Escape') close(null); };
+    function close(val) { document.removeEventListener('keydown', onKey); map.remove(); ov.remove(); resolve(val); }
+    document.body.append(ov);
+    document.addEventListener('keydown', onKey);
+
+    const map = L.map(mapEl, { maxZoom: 20 });
+    ov.querySelector('.picker-tools').append(baseLayers(L, map, true), meBtn);
+    // pro orientaci ukážeme parkovací místa, která už jsou zakreslená
+    for (const s of getSpots().filter(s => s.lat != null)) {
+      L.marker([s.lat, s.lng], { interactive: false, icon: L.divIcon({ className: 'car-pin', html: `<span class="spot-pin">${escHtml(s.name)}</span>`, iconSize: null }) }).addTo(map);
+    }
+    const locate = (silent) => navigator.geolocation?.getCurrentPosition(
+      pos => map.setView([pos.coords.latitude, pos.coords.longitude], 18),
+      err => { if (!silent) toast('Polohu se nepodařilo zjistit: ' + err.message, 'error'); },
+      { enableHighAccuracy: true, timeout: 15000 });
+    meBtn.onclick = () => locate(false);
+
+    const placedSpots = getSpots().filter(s => s.lat != null);
+    const last = JSON.parse(localStorage.getItem('map-last') || 'null');
+    if (lat != null && lng != null) map.setView([lat, lng], 18);
+    else if (placedSpots.length) map.fitBounds(L.latLngBounds(placedSpots.map(s => [s.lat, s.lng])).pad(0.5), { maxZoom: 18 });
+    else if (last) map.setView(last, 18);
+    else { map.setView([49.8, 15.5], 7); locate(true); }
+  });
+}
+
+const escHtml = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // =====================================================================
 // Přihlášení
@@ -332,13 +447,27 @@ function carCard(j) {
 
 async function newIntakeView({ params, isCurrent }) {
   loading();
-  const vehicles = await api.listVehicles();
+  const [vehicles, activeJobs] = await Promise.all([api.listVehicles(), getSpots().length ? api.listJobs() : []]);
   if (!isCurrent()) return;
   let selected = params.get('v') ? vehicles.find(v => v.id === params.get('v')) || null : null;
 
   const v0 = selected || {};
   const plate = inp('plate', v0.plate, { class: 'plate-input', autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false', placeholder: '1AB 2345' });
   const hint = h('div', { class: 'match' });
+  // kde auto stojí – rovnou při příjmu
+  let place = null;
+  const spotBox = h('div');
+  const occupied = occupiedSpots(activeJobs);
+  const drawSpot = () => fill(spotBox,
+    spotChips({ current: place?.name, occupied, onPick: s => { place = place?.name === s.name ? null : s; drawSpot(); } }),
+    h('button', {
+      type: 'button', class: 'link spot-map', onclick: async () => {
+        const p = await pickOnMap();
+        if (p) { place = { name: null, lat: p.lat, lng: p.lng }; drawSpot(); }
+      },
+    }, icon('map', 16), place && !place.name ? 'Bod na mapě vybrán ✓ (změnit)' : 'nebo vybrat na mapě'));
+  drawSpot();
+  const spotField = getSpots().length ? h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Kde auto stojí'), spotBox) : null;
   const form = h('div', { class: 'form' },
     field('SPZ', plate),
     hint,
@@ -352,6 +481,7 @@ async function newIntakeView({ params, isCurrent }) {
     h('div', { class: 'grid2' },
       field('Stav km', inp('mileage', '', { type: 'number', inputmode: 'numeric', min: 0 })),
       field('Klíče', inp('keys_location', '', { placeholder: 'např. háček 12' }))),
+    spotField,
     h('details', { class: 'more' },
       h('summary', {}, 'Další údaje', h('span', { class: 'muted' }, ' – VIN, rok, motor, termín, cena…')),
       h('div', { class: 'grid2' },
@@ -412,6 +542,7 @@ async function newIntakeView({ params, isCurrent }) {
           vehicle_id: vehicle.id, status: 'prijato', inspection: {}, received_at: new Date().toISOString(),
           complaint: d.complaint, mileage: d.mileage, keys_location: d.keys_location, due_date: d.due_date,
           estimate: d.estimate, fuel_level: d.fuel_level, accessories: d.accessories, items_in_car: d.items_in_car,
+          ...(place ? { parking_text: place.name || null, parking_lat: place.lat ?? null, parking_lng: place.lng ?? null, parking_at: new Date().toISOString() } : {}),
         });
         toast('Auto přijato');
         location.hash = `#/zakazka/${job.id}`;
@@ -565,18 +696,41 @@ async function tabPrehled(job, body, isCurrent) {
   complaint.addEventListener('change', () => saveJob(job, { complaint: complaint.value.trim() || null }));
 
   // poloha
-  const has = job.parking_lat != null;
-  const placeText = inp('parking_text', job.parking_text, { placeholder: 'např. dvůr, řada B, místo 3' });
-  placeText.addEventListener('change', () => saveJob(job, { parking_text: placeText.value.trim() || null }));
-  const locCard = section('Kde auto stojí',
-    has ? h('div', { class: 'loc' },
-      h('div', { class: 'loc-line' }, icon('pin', 18), h('b', {}, 'Poloha uložena'), h('span', { class: 'muted small' }, `${fmtDateTime(job.parking_at)}${job.parking_accuracy ? ` · ±${job.parking_accuracy} m` : ''}`)),
+  const locBody = h('div', { class: 'loc' });
+  let occupied = {};
+  const drawLoc = () => {
+    const hasPt = job.parking_lat != null && job.parking_lng != null;
+    const spots = getSpots();
+    const put = async patch => {
+      await saveJob(job, { parking_accuracy: null, parking_at: new Date().toISOString(), ...patch });
+      toast('Místo uloženo');
+      drawLoc();
+    };
+    const placeText = inp('parking_text', isSpotName(job.parking_text) ? '' : job.parking_text, { placeholder: 'např. u lakovny, v ulici Polní…' });
+    placeText.addEventListener('change', () => put({ parking_text: placeText.value.trim() || null }));
+    fill(locBody,
+      job.parking_text || hasPt
+        ? h('div', { class: 'loc-line' }, icon('pin', 18), h('b', {}, job.parking_text || 'Bod na mapě'),
+          hasPt && job.parking_text ? h('span', { class: 'muted small' }, '· na mapě') : null,
+          h('span', { class: 'muted small' }, fmtDateTime(job.parking_at)))
+        : h('div', { class: 'loc-line none' }, icon('pin', 18), 'Zatím nezadáno'),
+      spots.length
+        ? spotChips({ current: job.parking_text, occupied, onPick: s => put({ parking_text: s.name, parking_lat: s.lat ?? null, parking_lng: s.lng ?? null }) })
+        : h('p', { class: 'muted small tip' }, 'Tip: v ', h('a', { class: 'link', href: '#/nastaveni' }, 'Nastavení'), ' si vytvoř parkovací místa servisu (např. A1–A6). Pak se tu jen ťukne.'),
       h('div', { class: 'btn-row' },
-        h('a', { class: 'btn', href: `https://maps.apple.com/?daddr=${job.parking_lat},${job.parking_lng}&dirflg=w`, target: '_blank', rel: 'noopener' }, icon('nav', 16), 'Navigovat'),
-        h('a', { class: 'btn', href: '#/mapa' }, icon('map', 16), 'Na mapě'),
-        locateButton(job, rerender, 'Uložit znovu', 'btn'))) :
-      locateButton(job, rerender),
-    field('Popis místa', placeText));
+        h('button', {
+          type: 'button', class: 'btn', onclick: async () => {
+            const p = await pickOnMap({ lat: job.parking_lat, lng: job.parking_lng });
+            if (p) put({ parking_lat: p.lat, parking_lng: p.lng, ...(isSpotName(job.parking_text) ? { parking_text: null } : {}) });
+          },
+        }, icon('map', 16), 'Vybrat na mapě'),
+        locateButton(job, drawLoc, 'Stojím u auta', 'btn'),
+        hasPt ? h('a', { class: 'btn', href: `https://maps.apple.com/?daddr=${job.parking_lat},${job.parking_lng}&dirflg=w`, target: '_blank', rel: 'noopener' }, icon('nav', 16), 'Navigovat') : null),
+      field(spots.length ? 'Jiné místo (popis)' : 'Popis místa', placeText));
+  };
+  drawLoc();
+  if (getSpots().length) api.listJobs().then(js => { occupied = occupiedSpots(js, job.id); drawLoc(); }).catch(() => {});
+  const locCard = section('Kde auto stojí', locBody);
 
   // poznámky
   const noteInput = txt('note', '', { rows: 2, placeholder: 'Např. „Volal majitel, schválil opravu.“' });
@@ -1101,10 +1255,14 @@ async function mapView({ isCurrent }) {
   screen({ title: 'Mapa aut', subtitle: placed.length ? `${placed.length} na mapě` : null, nav: 'map', wide: true, actions: [meBtn] },
     h('div', { class: 'map-layout' }, mapEl, side));
 
-  const map = L.map(mapEl, { zoomControl: true, maxZoom: 19 });
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-  }).addTo(map);
+  const map = L.map(mapEl, { zoomControl: true, maxZoom: 20 });
+  const layerBtn = baseLayers(L, map, false);
+  mapEl.append(h('div', { class: 'map-tools' }, layerBtn));
+  L.DomEvent.disableClickPropagation(layerBtn);
+  const taken = new Set(placed.map(j => j.parking_text));
+  for (const s of getSpots().filter(s => s.lat != null && !taken.has(s.name))) {
+    L.marker([s.lat, s.lng], { interactive: false, icon: L.divIcon({ className: 'car-pin', html: `<span class="spot-pin free">${escHtml(s.name)}</span>`, iconSize: null }) }).addTo(map);
+  }
   const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const markers = {};
   for (const j of placed) {
@@ -1169,14 +1327,63 @@ async function settingsView({ isCurrent }) {
     field('Informace o osobních údajích (GDPR)', txt('gdpr', settings.gdpr, { rows: 3 })));
   const limit = 1024 * 1024 * 1024;
 
+  // parkovací místa servisu
+  const spotsList = h('div', { class: 'spot-list' });
+  const persistSpots = async list => {
+    settings = { ...settings, spots: list };
+    await api.saveSettings(settings);
+  };
+  const drawSpots = () => {
+    const list = getSpots();
+    fill(spotsList, list.length ? list.map((s, i) => {
+      const name = inp('', s.name, { 'aria-label': 'Název místa' });
+      name.addEventListener('change', async () => {
+        const v = name.value.trim();
+        if (!v) return;
+        await persistSpots(getSpots().map((x, k) => k === i ? { ...x, name: v } : x));
+        toast('Uloženo');
+      });
+      return h('div', { class: 'spot-row' }, name,
+        h('button', {
+          type: 'button', class: 'btn small' + (s.lat != null ? ' placed' : ''), title: 'Zakreslit místo do mapy',
+          onclick: async () => {
+            const p = await pickOnMap({ title: 'Místo ' + s.name, lat: s.lat, lng: s.lng });
+            if (!p) return;
+            await persistSpots(getSpots().map((x, k) => k === i ? { ...x, lat: p.lat, lng: p.lng } : x));
+            toast('Místo zakresleno'); drawSpots();
+          },
+        }, icon('pin', 16), s.lat != null ? 'Na mapě ✓' : 'Do mapy'),
+        h('button', {
+          type: 'button', class: 'icon-btn small', 'aria-label': 'Smazat místo',
+          onclick: async () => { await persistSpots(getSpots().filter((_, k) => k !== i)); drawSpots(); },
+        }, icon('trash', 16)));
+    }) : h('p', { class: 'muted small' }, 'Zatím žádná místa.'));
+  };
+  drawSpots();
+  const newSpot = inp('', '', { placeholder: 'např. A1-6, Hala, Před dílnou 1-3' });
+  const addSpots = async () => {
+    const names = parseSpotNames(newSpot.value).filter(n => !getSpots().some(s => s.name === n));
+    if (!names.length) return newSpot.focus();
+    await persistSpots([...getSpots(), ...names.map(name => ({ name }))]);
+    newSpot.value = '';
+    toast(names.length === 1 ? 'Místo přidáno' : `Přidáno ${names.length} míst`);
+    drawSpots();
+  };
+  newSpot.addEventListener('keydown', e => { if (e.key === 'Enter') addSpots(); });
+  const spotsCard = section('Parkovací místa',
+    h('p', { class: 'muted small' }, 'U auta se pak místo jen ťukne. Když místo zakreslíš do mapy, auta na něm se ukážou na mapě aut.'),
+    spotsList,
+    h('div', { class: 'add-row' }, newSpot, h('button', { type: 'button', class: 'btn primary', 'aria-label': 'Přidat místa', onclick: addSpots }, icon('plus', 18))));
+
   screen({ title: 'Nastavení', back: '#/', nav: 'settings', wide: true },
     h('div', { class: 'cols' },
       h('div', { class: 'col grow' },
+        spotsCard,
         section('Údaje servisu na protokolu', form,
           h('div', { class: 'btn-row end' }, h('button', {
             class: 'btn primary', onclick: async () => {
               const d = readForm(form);
-              settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(Object.entries(d).filter(([, x]) => x != null)) };
+              settings = { ...settings, ...Object.fromEntries(Object.entries(d).filter(([, x]) => x != null)) };
               await api.saveSettings(settings);
               document.getElementById('brand-name').textContent = settings.service_name;
               toast('Uloženo');

@@ -451,6 +451,49 @@ details.detail > summary + .item { margin-top: 8px; }
   background: var(--primary); color: #fff; box-shadow: 0 8px 24px rgba(0,0,0,.25); cursor: pointer;
 }
 
+
+/* ---------- parkovací místa a výběr na mapě ---------- */
+.loc-line.none { color: var(--muted); }
+.tip { margin: 0; }
+.spots { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
+.spot {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
+  min-height: 48px; padding: 4px 6px; border-radius: 10px; border: 1.5px solid var(--line);
+  background: var(--surface); color: var(--ink); font: inherit; font-weight: 700; font-size: 15px; cursor: pointer; line-height: 1.15;
+}
+.spot:hover { border-color: var(--primary); }
+.spot small { font-size: 10px; font-weight: 600; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.spot.taken { background: var(--surface-2); color: var(--muted); border-style: dashed; }
+.spot.on { background: var(--primary); border-color: var(--primary); color: #fff; border-style: solid; }
+.spot-map { margin-top: 10px; font-size: 14px; gap: 6px; }
+.spot-list { display: grid; gap: 6px; margin-bottom: 4px; }
+.spot-row { display: flex; gap: 6px; align-items: center; }
+.spot-row input { flex: 1; min-height: 40px; padding: 6px 10px; font-weight: 600; }
+.spot-row .btn.placed { color: var(--ok); }
+.spot-pin {
+  position: absolute; transform: translate(-50%, -50%); white-space: nowrap;
+  font: 700 11px/1 Inter, sans-serif; color: #fff; background: rgba(17, 24, 39, .75);
+  border: 1.5px solid #fff; border-radius: 5px; padding: 3px 5px;
+}
+.spot-pin.free { background: rgba(22, 163, 74, .85); }
+.map-tools { position: absolute; top: 10px; right: 10px; z-index: 1000; }
+.map-layer-btn { box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+
+.picker { background: var(--surface); z-index: 120; }
+.picker-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: calc(8px + var(--safe-top)) 10px 8px; border-bottom: 1px solid var(--line); }
+.picker-top b { text-align: center; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.picker-body { position: relative; flex: 1; min-height: 0; }
+.picker-map { position: absolute; inset: 0; }
+.picker-cross { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -92%); z-index: 1000; pointer-events: none; filter: drop-shadow(0 3px 4px rgba(0,0,0,.4)); }
+.picker-cross svg { fill: #dc2626; stroke: #fff; stroke-width: 1.6; }
+.picker-cross svg circle { fill: #fff; }
+.picker-tools { position: absolute; top: 10px; right: 10px; z-index: 1000; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.picker-tools .btn { box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+.picker-hint { padding: 10px 12px calc(10px + var(--safe-bottom)); text-align: center; font-size: 14px; color: var(--muted); border-top: 1px solid var(--line); }
+@media (min-width: 960px) {
+  .picker { inset: 40px 12%; border-radius: 16px; overflow: hidden; box-shadow: 0 0 0 100vmax rgba(0,0,0,.5), 0 20px 50px rgba(0,0,0,.4); }
+}
+
 /* =========================================================
    Počítač / tablet na šířku
    ========================================================= */
